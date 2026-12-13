@@ -1300,6 +1300,9 @@ const ASYMMETRIC_GLYPHS: AsymGlyph[] = [
   'arrow', 'l_bracket', 'notched_wedge', 'corner_frame', 'clock_hand', 'flag_vane',
 ];
 const SYMMETRIC_SHAPES: SymShape[] = ['circle', 'square', 'triangle', 'diamond', 'hexagon'];
+// 'corner_frame' with a solid fill is a plain black square, so turning it changes nothing the eye can see.
+// Every item whose rule is a rotation uses only glyphs whose turn is always visible.
+const ROTATABLE_GLYPHS: AsymGlyph[] = ASYMMETRIC_GLYPHS.filter((g) => g !== 'corner_frame');
 const FILL_STYLES: FillStyle[] = ['solid', 'outline', 'striped'];
 
 interface MatrixCell {
@@ -1334,20 +1337,60 @@ function matrixCellSig(c: MatrixCell): string {
   ]);
 }
 
+// Signature of what the eye actually sees: a turn that cannot be seen does not make a different picture.
+function matrixVisualSig(c: MatrixCell): string {
+  const flat = c.kind === 'shape' && c.shape === 'corner_frame' && c.fill === 'solid';
+  const innerFlat = c.kind === 'triple' && c.innerGlyph === 'corner_frame';
+  return matrixCellSig({
+    ...c,
+    rotation: flat ? 0 : c.rotation,
+    innerRot: innerFlat ? 0 : c.innerRot,
+  });
+}
+
+// A random near-miss of the answer, used only when the planned wrong answers run out.
+function mutateMatrixCell(a: MatrixCell): MatrixCell {
+  const m: MatrixCell = { ...a };
+  if (a.kind === 'shape') {
+    const t = Math.floor(Math.random() * 3);
+    if (t === 0) m.fill = pick(FILL_STYLES);
+    else if (t === 1) m.shape = pick(ROTATABLE_GLYPHS);
+    else m.rotation = pick([0, 90, 180, 270]);
+  } else if (a.kind === 'triple') {
+    const t = Math.floor(Math.random() * 3);
+    if (t === 0) m.innerRot = pick([0, 90, 180, 270]);
+    else if (t === 1) m.pipCount = ((a.pipCount ?? 1) % 3) + 1;
+    else m.outerFrame = pick(SYMMETRIC_SHAPES);
+  } else if (a.kind === 'boolean_spokes') {
+    m.spokesMask = ((a.spokesMask ?? 0) ^ (1 << Math.floor(Math.random() * 8))) || 1;
+  } else {
+    m.dotsMask = ((a.dotsMask ?? 0) ^ (1 << Math.floor(Math.random() * 9))) || 1;
+  }
+  return m;
+}
+
 function buildUniqueOptions(answer: MatrixCell, candidates: MatrixCell[]): { options: MatrixCell[]; correctIndex: number } {
-  const seen = new Set<string>([matrixCellSig(answer)]);
+  const seen = new Set<string>([matrixVisualSig(answer)]);
   const distractors: MatrixCell[] = [];
   for (const cand of candidates) {
-    const sig = matrixCellSig(cand);
+    const sig = matrixVisualSig(cand);
     if (!seen.has(sig)) {
       seen.add(sig);
       distractors.push(cand);
       if (distractors.length === 4) break;
     }
   }
+  for (let guard = 0; distractors.length < 4 && guard < 400; guard++) {
+    const cand = mutateMatrixCell(answer);
+    const sig = matrixVisualSig(cand);
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      distractors.push(cand);
+    }
+  }
   const all = shuffle([answer, ...distractors]);
-  const ansSig = matrixCellSig(answer);
-  const correctIndex = all.findIndex((o) => matrixCellSig(o) === ansSig);
+  const ansSig = matrixVisualSig(answer);
+  const correctIndex = all.findIndex((o) => matrixVisualSig(o) === ansSig);
   return { options: all, correctIndex };
 }
 
@@ -1355,7 +1398,7 @@ function generateMatrixItem(tier: 1 | 2 | 3 | 4): MatrixItem {
   if (tier === 1) {
     // Authentic 1x5 sequence OR 2x2 analogy using asymmetric rotation or count
     if (Math.random() < 0.55) {
-      const glyph = pick(ASYMMETRIC_GLYPHS);
+      const glyph = pick(ROTATABLE_GLYPHS);
       const startRot = pick([0, 90, 180, 270]);
       const step = pick([90, 270]); // +90 CW or -90 CCW
       const fill = pick(FILL_STYLES);
@@ -1380,7 +1423,7 @@ function generateMatrixItem(tier: 1 | 2 | 3 | 4): MatrixItem {
       };
     } else {
       // 2x2 analogy: row changes fill, col changes count or asymmetric rotation
-      const glyph = pick(ASYMMETRIC_GLYPHS);
+      const glyph = pick(ROTATABLE_GLYPHS);
       const [f0, f1] = shuffle(FILL_STYLES);
       const r0 = pick([0, 90, 180, 270]);
       const r1 = (r0 + 90) % 360;
@@ -1406,18 +1449,18 @@ function generateMatrixItem(tier: 1 | 2 | 3 | 4): MatrixItem {
 
   if (tier === 2) {
     // 3x3 Dual-rule Latin distribution (3 asymmetric glyphs x 3 fills) + 90° step rotation per column
-    const glyphs = shuffle(ASYMMETRIC_GLYPHS).slice(0, 3);
+    const useRot = Math.random() < 0.65;
+    const glyphs = shuffle(useRot ? ROTATABLE_GLYPHS : ASYMMETRIC_GLYPHS).slice(0, 3);
     const fills = shuffle(FILL_STYLES);
     const baseRot = pick([0, 90, 180, 270]);
-    const useRot = Math.random() < 0.65;
     const grid: MatrixCell[] = [];
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 3; c++) {
         grid.push({
           kind: 'shape',
-          shape: glyphs[(r + c) % 3],
+          shape: useRot ? glyphs[r] : glyphs[(r + c) % 3],
           fill: fills[(r + 2 * c) % 3],
-          rotation: useRot ? (baseRot + c * 90 + r * 90) % 360 : 0,
+          rotation: useRot ? (baseRot + c * 90) % 360 : 0,
           count: 1,
         });
       }
@@ -1436,10 +1479,10 @@ function generateMatrixItem(tier: 1 | 2 | 3 | 4): MatrixItem {
     return {
       tier: 2, layout: '3x3', cells, options, correctIndex,
       ruleEn: useRot
-        ? '3×3 Latin distribution of shape & fill, plus +90° clockwise rotation along each row and column.'
+        ? '3×3: each row has its own shape that turns 90° clockwise with every step to the right; the fills form a Latin square (each fill once in every row and column).'
         : '3×3 dual-rule Latin square: every row and column contains each shape and each fill exactly once.',
       ruleFa: useRot
-        ? 'توزیع لاتین ۳×۳ برای شکل و رنگ‌آمیزی به همراه چرخش ۹۰ درجه ساعت‌گرد در هر سطر و ستون.'
+        ? '۳×۳: هر سطر شکل مخصوص خود را دارد که با هر قدم به راست ۹۰ درجه ساعت‌گرد می‌چرخد؛ نوع رنگ‌آمیزی‌ها مربع لاتین هستند (در هر سطر و ستون هر نوع دقیقاً یک بار).'
         : 'مربع لاتین دوقانونی ۳×۳: در هر سطر و ستون هر شکل و هر نوع رنگ‌آمیزی دقیقاً یک بار می‌آید.',
     };
   }
@@ -1505,7 +1548,7 @@ function generateMatrixItem(tier: 1 | 2 | 3 | 4): MatrixItem {
 
   // Tier 4: Triple-rule synthesis (outer frame Latin square + inner asymmetric glyph 90° rotation + pip count 1-2-3 Latin square)
   const frames = shuffle(SYMMETRIC_SHAPES).slice(0, 3);
-  const innerGlyph = pick(ASYMMETRIC_GLYPHS);
+  const innerGlyph = pick(ROTATABLE_GLYPHS);
   const startRot = pick([0, 90, 180, 270]);
   const grid: MatrixCell[] = [];
   for (let r = 0; r < 3; r++) {
@@ -2629,6 +2672,13 @@ function TriangleLatticeSvg({
   );
 }
 
+// Widest the stimulus plate may grow, by number of columns (small phones first, then sm and up)
+const MATRIX_PLATE_MAX: Record<number, string> = {
+  5: 'max-w-[458px] sm:max-w-[538px]',
+  3: 'max-w-[282px] sm:max-w-[330px]',
+  2: 'max-w-[194px] sm:max-w-[226px]',
+};
+
 // --- Matrix Reasoning Cell SVG ---
 function MatrixCellSvg({ cell, size = 76, dark = false }: { cell: MatrixCell; size?: number; dark?: boolean }) {
   const ink = dark ? '#f3f4f6' : '#111827';
@@ -2683,7 +2733,7 @@ function MatrixCellSvg({ cell, size = 76, dark = false }: { cell: MatrixCell; si
   };
 
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" className="block mx-auto">
+    <svg width={size} height={size} viewBox="0 0 100 100" className="block mx-auto" style={{ maxWidth: '100%', height: 'auto' }}>
       <defs>
         <pattern id={patId} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <line x1="0" y1="0" x2="0" y2="8" stroke={ink} strokeWidth="3" />
@@ -4067,13 +4117,13 @@ function MatrixReasoningSubtest({ settings, isDarkPlate, onComplete, onExit }: S
       {/* Stimulus Matrix Grid */}
       <div className="flex justify-center mb-6" dir="ltr">
         <div
-          className={`grid gap-2 p-3 rounded-xl border ${isDarkPlate ? 'bg-slate-800 border-slate-700' : 'bg-white border-stone-300'}`}
+          className={`grid gap-2 p-3 rounded-xl border w-full ${MATRIX_PLATE_MAX[gridCols] ?? ''} ${isDarkPlate ? 'bg-slate-800 border-slate-700' : 'bg-white border-stone-300'}`}
           style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
         >
           {item.cells.map((cell, idx) => (
             <div
               key={idx}
-              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-lg border flex items-center justify-center ${
+              className={`w-full aspect-square min-w-0 rounded-lg border flex items-center justify-center ${
                 cell === null
                   ? (isDarkPlate ? 'border-2 border-dashed border-amber-500 bg-amber-900/20' : 'border-2 border-dashed border-amber-500 bg-amber-50/40')
                   : (isDarkPlate ? 'border-slate-700 bg-slate-900' : 'border-stone-200 bg-[#faf9f6]')
@@ -4090,7 +4140,7 @@ function MatrixReasoningSubtest({ settings, isDarkPlate, onComplete, onExit }: S
       </div>
 
       {/* Horizontal 5-Option Strip */}
-      <div className="grid grid-cols-5 gap-2 sm:gap-3 max-w-2xl mx-auto" dir="ltr">
+      <div className="grid grid-cols-5 gap-1.5 sm:gap-3 max-w-2xl mx-auto" dir="ltr">
         {item.options.map((opt, idx) => {
           let cls = isDarkPlate ? 'border-slate-700 bg-slate-800 hover:border-slate-500' : 'border-stone-300 bg-white hover:border-stone-600';
           if (pendingBrake === idx) cls = 'border-amber-500 ring-2 ring-amber-400';
@@ -4102,7 +4152,7 @@ function MatrixReasoningSubtest({ settings, isDarkPlate, onComplete, onExit }: S
             <button
               key={idx}
               onClick={() => handleOptionClick(idx)}
-              className={`p-2 rounded-lg border flex flex-col items-center gap-1 transition-all ${cls}`}
+              className={`p-1 sm:p-2 min-w-0 rounded-lg border flex flex-col items-center gap-1 transition-all ${cls}`}
             >
               <span className="text-xs font-mono font-bold opacity-60">{f(idx + 1)}</span>
               <MatrixCellSvg cell={opt} size={62} dark={isDarkPlate} />
@@ -6125,9 +6175,15 @@ export default function App() {
     savePersistedState(persisted);
   }, [persisted]);
 
-  // Inject Google Fonts cleanly
+  // Start every exercise at the top so the sticky header never covers its timer bar
+  useEffect(() => {
+    if (activeSubtest) window.scrollTo({ top: 0, left: 0 });
+  }, [activeSubtest]);
+
+  // Inject Google Fonts cleanly (skipped when the host page serves the fonts itself: <html data-fonts="local">)
   useEffect(() => {
     const id = 'wais-google-fonts';
+    if (document.documentElement.getAttribute('data-fonts') === 'local') return;
     if (!document.getElementById(id)) {
       const link = document.createElement('link');
       link.id = id;
