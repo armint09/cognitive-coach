@@ -6,7 +6,8 @@ This is the v5 file unchanged, wrapped in a Vite project so it can be hosted as 
 - Install: `npm ci`
 - Dev: `npm run dev`
 - Build: `npm run build` (runs strict `tsc` first), output in `dist/`
-- Cloudflare Pages: build command `npm run build`, output directory `dist`, env var `NODE_VERSION=20`
+- Cloudflare Workers (Static Assets): configured via `wrangler.jsonc` (`assets.directory: "./dist"`), `.node-version` (`24`), build command `npm run build`, deploy command `npx wrangler deploy`
+- Live URL: https://cognitive-coach.tsra.workers.dev
 
 Rules: keep `export default function App`; keep the localStorage key `wais_clinical_trainer_v2` and its shape
 `{settings, sessions, masteryQueue}`; no test hooks in shipped code. Progress is saved per browser
